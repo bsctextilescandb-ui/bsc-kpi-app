@@ -326,8 +326,21 @@
   <!-- USER ACCESS (Super Admin) -->
   <div id="users" class="hidden">
     <h1>User access</h1>
-    <p class="sub">Grant login access to updaters. Login = Emp ID, default password 1234.</p>
+    <p class="sub">Auto-create logins for updaters, or grant access individually. Login = Emp ID, password 1234.</p>
+
     <div class="card">
+      <h2 style="color:var(--navy); margin:0 0 4px">Auto-create logins</h2>
+      <p class="desc">Set each updater role's scope level once, then generate logins for all active updaters. Scope value is filled from each person's own record.</p>
+      <div id="roleScopeList"></div>
+      <div class="actions">
+        <button class="ghost" id="btnSaveScopes" onclick="saveScopes()">Save scope levels</button>
+        <button class="primary" id="btnAutoCreate" onclick="autoCreate()">Generate logins</button>
+      </div>
+      <div id="autoMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2 style="color:var(--navy); margin:0 0 10px">All active employees</h2>
       <input type="text" id="empSearch" placeholder="Search name / Emp ID / designation" oninput="renderEmps()" style="margin-bottom:12px">
       <div id="empList"></div>
       <div class="actions">
@@ -637,15 +650,49 @@
   function jsq(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 
   // ================= USER ACCESS (Super Admin) =================
-  var ua = { employees:[], floors:[], sections:[], editing:null };
+  var ua = { employees:[], floors:[], sections:[], editing:null, roles:[], levels:{} };
 
   function enterUsers(){
     show('users');
     document.getElementById('empList').innerHTML='<div style="color:var(--muted); font-size:13px">Loading…</div>';
-    callApi('listActiveEmployees', {}).then(function(res){
-      if(!res.ok){ document.getElementById('empList').innerHTML='<div class="note err">'+esc(res.error)+'</div>'; return; }
-      ua.employees=res.data.employees||[]; ua.floors=res.data.floors||[]; ua.sections=res.data.sections||[];
+    document.getElementById('roleScopeList').innerHTML='<div style="color:var(--muted); font-size:13px">Loading…</div>';
+    Promise.all([ callApi('listActiveEmployees', {}), callApi('getUpdaterRoles', {}) ]).then(function(r){
+      if(r[0].ok){ ua.employees=r[0].data.employees||[]; ua.floors=r[0].data.floors||[]; ua.sections=r[0].data.sections||[]; }
+      if(r[1].ok){ ua.roles=r[1].data.roles||[]; ua.levels=r[1].data.levels||{}; }
+      renderRoleScopes();
       renderEmps();
+    });
+  }
+
+  function renderRoleScopes(){
+    var box=document.getElementById('roleScopeList');
+    if(!ua.roles.length){ box.innerHTML='<div style="color:var(--muted); font-size:13px">No updater roles yet — set up hierarchy first.</div>'; return; }
+    box.innerHTML = ua.roles.map(function(r){
+      var cur=ua.levels[r]||'';
+      var opts=['Section','Floor','Store-wide'].map(function(l){ return '<option value="'+l+'"'+(cur===l?' selected':'')+'>'+l+'</option>'; }).join('');
+      return '<div class="map-row"><span class="fld">'+esc(r)+'</span><span class="arw">→</span>'+
+             '<select data-role="'+esc(r)+'"><option value="">— scope level —</option>'+opts+'</select></div>';
+    }).join('');
+  }
+  function saveScopes(){
+    var scopes={};
+    document.querySelectorAll('#roleScopeList select').forEach(function(s){ if(s.value) scopes[s.getAttribute('data-role')]=s.value; });
+    var b=document.getElementById('btnSaveScopes'); stash(b); busy(b,true,'Saving…');
+    callApi('saveRoleScopes', guarded({ scopes:scopes })).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('autoMsg','err',res.error); return; }
+      ua.levels=scopes; showNote('autoMsg','ok','Scope levels saved. Now click Generate logins.');
+    });
+  }
+  function autoCreate(){
+    var b=document.getElementById('btnAutoCreate'); stash(b); busy(b,true,'Generating…');
+    callApi('autoCreateUsers', guarded({})).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('autoMsg','err',res.error); return; }
+      var m='Done — '+res.data.created+' created, '+res.data.updated+' updated.';
+      if(res.data.missingLevel && res.data.missingLevel.length) m+=' Skipped (no scope level set): '+res.data.missingLevel.join(', ')+'.';
+      showNote('autoMsg','ok',m);
+      enterUsers();
     });
   }
 
