@@ -181,8 +181,8 @@
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px">
         <button class="ghost" onclick="openModule('kpi')">KPI Master builder</button>
         <button class="ghost" onclick="openModule('hier')">Hierarchy mapping</button>
+        <button class="ghost" onclick="openModule('users')">User access</button>
         <button class="ghost" onclick="openModule('setup')">Edit setup</button>
-        <button class="ghost" disabled>User access (next)</button>
       </div>
     </div>
   </div>
@@ -256,6 +256,74 @@
       <div id="hierMsg"></div>
     </div>
   </div>
+
+  <!-- USER LOGIN (regular users) -->
+  <div id="userlogin" class="hidden">
+    <h1>Sign in</h1>
+    <p class="sub">Use your Emp ID and password</p>
+    <div class="card" style="max-width:420px">
+      <label>Emp ID</label>
+      <input type="text" id="uId" placeholder="Emp ID" autocomplete="off">
+      <label>Password</label>
+      <input type="password" id="uPw" placeholder="Password (first time: 1234)" autocomplete="off"
+             onkeydown="if(event.key==='Enter') doUserLogin()">
+      <div class="actions">
+        <span></span>
+        <button class="primary" id="btnUserLogin" onclick="doUserLogin()">Login</button>
+      </div>
+      <div id="uLoginMsg"></div>
+      <div class="lockline"><a onclick="show('login')" style="cursor:pointer; color:var(--navy)">Admin access</a></div>
+    </div>
+  </div>
+
+  <!-- CHANGE PASSWORD -->
+  <div id="pwchange" class="hidden">
+    <h1>Set your password</h1>
+    <p class="sub">First login — please set a new password</p>
+    <div class="card" style="max-width:420px">
+      <label>Current password</label>
+      <input type="password" id="cpOld" placeholder="Current (1234 first time)">
+      <label>New password</label>
+      <input type="password" id="cpNew" placeholder="New password (min 4 chars)">
+      <label>Confirm new password</label>
+      <input type="password" id="cpNew2" placeholder="Re-enter new password"
+             onkeydown="if(event.key==='Enter') doChangePw()">
+      <div class="actions">
+        <span></span>
+        <button class="primary" id="btnCp" onclick="doChangePw()">Save password</button>
+      </div>
+      <div id="cpMsg"></div>
+    </div>
+  </div>
+
+  <!-- USER HOME (after regular login) -->
+  <div id="userhome" class="hidden">
+    <h1 id="uhTitle">Welcome</h1>
+    <p class="sub" id="uhSub"></p>
+    <div class="card">
+      <div class="note ok">You are signed in.</div>
+      <p style="color:var(--muted); font-size:14px; margin-top:14px">Your KPI scoring screen will appear here in the next build stage — you'll see your team and update their points.</p>
+      <div class="actions">
+        <button class="ghost" onclick="userLogout()">Log out</button>
+        <button class="ghost" onclick="show('pwchange')">Change password</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- USER ACCESS (Super Admin) -->
+  <div id="users" class="hidden">
+    <h1>User access</h1>
+    <p class="sub">Grant login access to updaters. Login = Emp ID, default password 1234.</p>
+    <div class="card">
+      <input type="text" id="empSearch" placeholder="Search name / Emp ID / designation" oninput="renderEmps()" style="margin-bottom:12px">
+      <div id="empList"></div>
+      <div class="actions">
+        <button class="ghost" onclick="backHome()">Back</button>
+        <span></span>
+      </div>
+      <div id="usersMsg"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -296,7 +364,7 @@
       document.getElementById('loading').classList.add('hidden');
       if(res.ok && res.data.clientName) setBrand(res.data.clientName);
       if(res.ok && res.data.setupComplete){
-        show('home');
+        show('userlogin'); // regular users sign in; admin access is a link on this screen
       } else {
         show('login'); // setup not done -> must log in as super admin first
       }
@@ -307,7 +375,7 @@
   });
 
   function show(id){
-    ['login','wizard','home','kpi','hier'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
+    ['login','wizard','home','kpi','hier','userlogin','pwchange','userhome','users'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
     document.getElementById(id).classList.remove('hidden');
   }
 
@@ -323,19 +391,26 @@
       state.id=id; state.pw=pw;               // held in memory for guarded calls
       callApi('getStatus', {}).then(function(st){
         var configured = st.ok && st.data.clientName;
-        if(configured){ state.clientName=st.data.clientName; }
+        if(configured){ state.clientName=st.data.clientName; setBrand(st.data.clientName); }
+        var complete = st.ok && st.data.setupComplete;
         // route based on where login was triggered from
         if(state.pending === 'kpi'){ state.pending=null; enterKpi(); return; }
         if(state.pending === 'hier'){ state.pending=null; enterHier(); return; }
-        if(state.pending === 'setup' || !configured){
+        if(state.pending === 'users'){ state.pending=null; enterUsers(); return; }
+        if(state.pending === 'setup'){
           state.pending=null;
           show('wizard');
           if(configured) document.getElementById('clientName').value=st.data.clientName;
-          goStep(0);
-          return;
+          goStep(0); return;
         }
-        // default after first-ever setup
-        show('wizard'); goStep(0);
+        // no pending intent
+        if(!complete){
+          show('wizard');
+          if(configured) document.getElementById('clientName').value=st.data.clientName;
+          goStep(0);
+        } else {
+          show('home'); // admin home
+        }
       });
     }).catch(function(e){ busy(b,false); showNote('loginMsg','err',String(e)); });
   }
@@ -345,6 +420,7 @@
     if(state.id && state.pw){ // already authorised this session
       if(which==='kpi') return enterKpi();
       if(which==='hier') return enterHier();
+      if(which==='users') return enterUsers();
       if(which==='setup'){ show('wizard'); goStep(0); return; }
     }
     state.pending = which;
@@ -549,6 +625,156 @@
   // small helpers for safe ids/quotes in generated handlers
   function cssId(s){ return String(s).replace(/[^a-zA-Z0-9]/g,'_'); }
   function jsq(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
+
+  // ================= USER ACCESS (Super Admin) =================
+  var ua = { employees:[], floors:[], sections:[], editing:null };
+  var USER_ROLES = ['Section Incharge','Floor Manager','Department Head','Store Manager','Management','HR'];
+  var STORE_WIDE_ROLES = ['Store Manager','Management','HR'];
+
+  function enterUsers(){
+    show('users');
+    document.getElementById('empList').innerHTML='<div style="color:var(--muted); font-size:13px">Loading…</div>';
+    callApi('listActiveEmployees', {}).then(function(res){
+      if(!res.ok){ document.getElementById('empList').innerHTML='<div class="note err">'+esc(res.error)+'</div>'; return; }
+      ua.employees=res.data.employees||[]; ua.floors=res.data.floors||[]; ua.sections=res.data.sections||[];
+      renderEmps();
+    });
+  }
+
+  function scopeOptionsFor(role, current){
+    if(STORE_WIDE_ROLES.indexOf(role)>=0) return {fixed:'Store-wide'};
+    var list = (role==='Floor Manager') ? ua.floors : ua.sections; // section incharge + dept head use sections
+    return {list:list, current:current||''};
+  }
+
+  function renderEmps(){
+    var q=(document.getElementById('empSearch').value||'').toLowerCase();
+    var box=document.getElementById('empList');
+    var list=ua.employees.filter(function(e){
+      if(!q) return true;
+      return (e.name+' '+e.empId+' '+e.designation+' '+e.dept+' '+e.floor).toLowerCase().indexOf(q)>=0;
+    });
+    if(!list.length){ box.innerHTML='<div style="color:var(--muted); font-size:13px">No matching active employees.</div>'; return; }
+    box.innerHTML = list.map(function(e){
+      var meta = esc(e.designation)+' · '+esc(e.dept||'')+(e.floor?(' · '+esc(e.floor)):'');
+      var right;
+      if(ua.editing===e.empId){
+        var roleOpts=USER_ROLES.map(function(r){ return '<option value="'+r+'"'+(e.role===r?' selected':'')+'>'+r+'</option>'; }).join('');
+        right='<div style="display:flex; flex-direction:column; gap:6px; min-width:230px">'+
+          '<select id="role-'+cssId(e.empId)+'" onchange="onRoleChange(\''+jsq(e.empId)+'\')">'+
+            '<option value="">— role —</option>'+roleOpts+'</select>'+
+          '<span id="scopeWrap-'+cssId(e.empId)+'">'+scopeControl(e.role, e.scope, e.empId)+'</span>'+
+          '<div style="display:flex; gap:6px; justify-content:flex-end">'+
+            '<button style="font-size:12px; padding:6px 10px" onclick="cancelEdit()">Cancel</button>'+
+            '<button class="primary" style="font-size:12px; padding:6px 10px" onclick="saveUser(\''+jsq(e.empId)+'\',\''+jsq(e.name)+'\')">Save</button>'+
+          '</div></div>';
+      } else if(e.hasAccess){
+        right='<div style="text-align:right"><div><span class="chip">'+esc(e.role)+'</span> <span class="chip">'+esc(e.scope||'—')+'</span></div>'+
+          '<div style="display:flex; gap:6px; justify-content:flex-end; margin-top:6px">'+
+            '<button style="font-size:11px; padding:4px 8px" onclick="editUser(\''+jsq(e.empId)+'\')">Edit</button>'+
+            '<button style="font-size:11px; padding:4px 8px" onclick="resetPw(\''+jsq(e.empId)+'\')">Reset pw</button>'+
+            '<button style="font-size:11px; padding:4px 8px; color:var(--err)" onclick="removeUser(\''+jsq(e.empId)+'\')">Remove</button>'+
+          '</div></div>';
+      } else {
+        right='<button style="font-size:12px; padding:6px 12px" onclick="editUser(\''+jsq(e.empId)+'\')">+ Grant access</button>';
+      }
+      return '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px">'+
+        '<div><div style="font-weight:bold">'+esc(e.name)+' <span style="color:var(--muted); font-weight:normal">· '+esc(e.empId)+'</span></div>'+
+        '<div style="color:var(--muted); font-size:12.5px; margin-top:2px">'+meta+'</div></div>'+
+        '<div>'+right+'</div></div>';
+    }).join('');
+  }
+
+  function scopeControl(role, current, empId){
+    var s=scopeOptionsFor(role,current);
+    if(s.fixed){ return '<input type="text" id="scope-'+cssId(empId)+'" value="Store-wide" disabled>'; }
+    var opts='<option value="">— scope —</option>'+(s.list||[]).map(function(v){ return '<option value="'+esc(v)+'"'+(current===v?' selected':'')+'>'+esc(v)+'</option>'; }).join('');
+    return '<select id="scope-'+cssId(empId)+'">'+opts+'</select>';
+  }
+  function onRoleChange(empId){
+    var role=document.getElementById('role-'+cssId(empId)).value;
+    document.getElementById('scopeWrap-'+cssId(empId)).innerHTML=scopeControl(role,'',empId);
+  }
+  function editUser(empId){ ua.editing=empId; renderEmps(); }
+  function cancelEdit(){ ua.editing=null; renderEmps(); }
+
+  function saveUser(empId,name){
+    var role=document.getElementById('role-'+cssId(empId)).value;
+    if(!role){ showNote('usersMsg','err','Pick a role.'); return; }
+    var scopeEl=document.getElementById('scope-'+cssId(empId));
+    var scope=STORE_WIDE_ROLES.indexOf(role)>=0 ? 'Store-wide' : (scopeEl?scopeEl.value:'');
+    if(STORE_WIDE_ROLES.indexOf(role)<0 && !scope){ showNote('usersMsg','err','Pick a scope for '+role+'.'); return; }
+    callApi('saveAppUser', guarded({ loginId:empId, name:name, role:role, scope:scope })).then(function(res){
+      if(!res.ok){ showNote('usersMsg','err',res.error); return; }
+      ua.editing=null;
+      var msg='Access saved for '+name+'.';
+      if(res.data.defaultPassword) msg+=' Default password: '+res.data.defaultPassword;
+      showNote('usersMsg','ok',msg);
+      enterUsers();
+    });
+  }
+  function removeUser(empId){
+    if(!confirm('Remove app access for '+empId+'?')) return;
+    callApi('deleteAppUser', guarded({ loginId:empId })).then(function(res){
+      if(!res.ok){ showNote('usersMsg','err',res.error); return; }
+      showNote('usersMsg','ok','Access removed.'); enterUsers();
+    });
+  }
+  function resetPw(empId){
+    if(!confirm('Reset password for '+empId+' back to 1234?')) return;
+    callApi('resetUserPassword', guarded({ loginId:empId })).then(function(res){
+      if(!res.ok){ showNote('usersMsg','err',res.error); return; }
+      showNote('usersMsg','ok','Password reset to 1234 for '+empId+'. They will set a new one on next login.');
+    });
+  }
+
+  // ================= REGULAR USER LOGIN =================
+  var session = { loginId:'', name:'', role:'', scope:'' };
+
+  function doUserLogin(){
+    var id=document.getElementById('uId').value.trim();
+    var pw=document.getElementById('uPw').value;
+    if(!id||!pw){ showNote('uLoginMsg','err','Enter Emp ID and password.'); return; }
+    var b=document.getElementById('btnUserLogin'); stash(b); busy(b,true,'Checking…');
+    callApi('userLogin', { loginId:id, password:pw }).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('uLoginMsg','err',res.error); return; }
+      session={ loginId:res.data.loginId, name:res.data.name, role:res.data.role, scope:res.data.scope };
+      if(res.data.mustChange){
+        document.getElementById('cpOld').value=pw;   // prefill current
+        show('pwchange');
+      } else {
+        enterUserHome();
+      }
+    }).catch(function(e){ busy(b,false); showNote('uLoginMsg','err',String(e)); });
+  }
+
+  function enterUserHome(){
+    document.getElementById('uhTitle').textContent='Welcome, '+(session.name||session.loginId);
+    document.getElementById('uhSub').textContent=session.role+(session.scope?(' · '+session.scope):'');
+    show('userhome');
+  }
+  function userLogout(){
+    session={ loginId:'', name:'', role:'', scope:'' };
+    document.getElementById('uId').value=''; document.getElementById('uPw').value='';
+    show('userlogin');
+  }
+
+  function doChangePw(){
+    var oldPw=document.getElementById('cpOld').value;
+    var n1=document.getElementById('cpNew').value;
+    var n2=document.getElementById('cpNew2').value;
+    if(!n1||n1.length<4){ showNote('cpMsg','err','New password must be at least 4 characters.'); return; }
+    if(n1!==n2){ showNote('cpMsg','err','New passwords do not match.'); return; }
+    var b=document.getElementById('btnCp'); stash(b); busy(b,true,'Saving…');
+    callApi('changePassword', { loginId:session.loginId, oldPassword:oldPw, newPassword:n1 }).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('cpMsg','err',res.error); return; }
+      document.getElementById('cpOld').value=''; document.getElementById('cpNew').value=''; document.getElementById('cpNew2').value='';
+      showNote('cpMsg','ok','Password updated.');
+      setTimeout(enterUserHome, 700);
+    }).catch(function(e){ busy(b,false); showNote('cpMsg','err',String(e)); });
+  }
 
   // ---------- WIZARD NAV ----------
   function goStep(n){
