@@ -296,17 +296,30 @@
     </div>
   </div>
 
-  <!-- USER HOME (after regular login) -->
+  <!-- USER HOME / TEAM (after regular login) -->
   <div id="userhome" class="hidden">
-    <h1 id="uhTitle">Welcome</h1>
-    <p class="sub" id="uhSub"></p>
-    <div class="card">
-      <div class="note ok">You are signed in.</div>
-      <p style="color:var(--muted); font-size:14px; margin-top:14px">Your KPI scoring screen will appear here in the next build stage — you'll see your team and update their points.</p>
-      <div class="actions">
-        <button class="ghost" onclick="userLogout()">Log out</button>
-        <button class="ghost" onclick="show('pwchange')">Change password</button>
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px">
+      <div><h1 id="uhTitle">Welcome</h1><p class="sub" id="uhSub"></p></div>
+      <div style="text-align:right"><span class="chip" id="uhMonth"></span></div>
+    </div>
+
+    <div id="teamTilesView">
+      <div id="teamTiles"></div>
+    </div>
+
+    <div id="teamEmpsView" class="hidden">
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px">
+          <h2 id="teamSecTitle" style="color:var(--navy); margin:0"></h2>
+          <button class="ghost" onclick="backToTiles()">Back to sections</button>
+        </div>
+        <div id="teamEmps"></div>
       </div>
+    </div>
+
+    <div class="actions">
+      <button class="ghost" onclick="userLogout()">Log out</button>
+      <button class="ghost" onclick="show('pwchange')">Change password</button>
     </div>
   </div>
 
@@ -749,11 +762,66 @@
     }).catch(function(e){ busy(b,false); showNote('uLoginMsg','err',String(e)); });
   }
 
+  var team = { month:'', locked:false, groups:[], cur:-1 };
+
   function enterUserHome(){
     document.getElementById('uhTitle').textContent='Welcome, '+(session.name||session.loginId);
     document.getElementById('uhSub').textContent=session.role+(session.scope?(' · '+session.scope):'');
     show('userhome');
+    document.getElementById('teamEmpsView').classList.add('hidden');
+    document.getElementById('teamTilesView').classList.remove('hidden');
+    document.getElementById('teamTiles').innerHTML='<div style="color:var(--muted); font-size:13px">Loading your team…</div>';
+    callApi('getMyTeam', { loginId:session.loginId, month:'' }).then(function(res){
+      if(!res.ok){ document.getElementById('teamTiles').innerHTML='<div class="note err">'+esc(res.error)+'</div>'; return; }
+      team=res.data; team.cur=-1;
+      document.getElementById('uhMonth').textContent=team.month+(team.locked?' · Locked':'');
+      renderTiles();
+    }).catch(function(e){ document.getElementById('teamTiles').innerHTML='<div class="note err">'+esc(String(e))+'</div>'; });
   }
+
+  function renderTiles(){
+    var box=document.getElementById('teamTiles');
+    if(!team.groups.length){
+      box.innerHTML='<div class="card"><div class="note warn">No employees are assigned to you yet. This usually means the hierarchy or KPI mapping doesn\u2019t cover your role/scope. Contact admin.</div></div>';
+      return;
+    }
+    box.innerHTML='<div style="display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:10px">'+
+      team.groups.map(function(g,i){
+        var pend=g.total-g.done;
+        var status = (pend===0 && g.total>0) ? '<span class="chip new">All done</span>' : '<span class="chip">'+g.done+'/'+g.total+' done</span>';
+        return '<div onclick="openSection('+i+')" style="cursor:pointer; border:1px solid var(--line); border-radius:12px; padding:14px; background:#fff">'+
+          '<div style="font-weight:bold; color:var(--navy)">'+esc(g.section)+'</div>'+
+          '<div style="margin-top:8px">'+status+'</div>'+
+          '<div style="color:var(--muted); font-size:12px; margin-top:6px">'+g.total+' employee'+(g.total===1?'':'s')+'</div>'+
+        '</div>';
+      }).join('')+'</div>';
+  }
+
+  function openSection(i){
+    team.cur=i; var g=team.groups[i];
+    document.getElementById('teamSecTitle').textContent=g.section;
+    document.getElementById('teamTilesView').classList.add('hidden');
+    document.getElementById('teamEmpsView').classList.remove('hidden');
+    document.getElementById('teamEmps').innerHTML = g.employees.map(function(e){
+      var st = e.total===0 ? '<span class="chip">No KPI set</span>'
+             : (e.complete ? '<span class="chip new">Scored</span>' : '<span class="chip">'+e.scored+'/'+e.total+'</span>');
+      var disabled = (e.total===0 || team.locked) ? ' disabled' : '';
+      return '<div style="display:flex; justify-content:space-between; align-items:center; border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px">'+
+        '<div><div style="font-weight:bold">'+esc(e.name)+' <span style="color:var(--muted); font-weight:normal">· '+esc(e.empId)+'</span></div>'+
+        '<div style="color:var(--muted); font-size:12.5px">'+esc(e.designation)+'</div></div>'+
+        '<div style="display:flex; align-items:center; gap:8px">'+st+
+          '<button style="font-size:12px; padding:6px 10px" onclick="openScoring(\''+jsq(e.empId)+'\')"'+disabled+'>Open</button>'+
+        '</div></div>';
+    }).join('');
+  }
+  function backToTiles(){
+    document.getElementById('teamEmpsView').classList.add('hidden');
+    document.getElementById('teamTilesView').classList.remove('hidden');
+  }
+  function openScoring(empId){
+    alert('Scoring screen for '+empId+' is the next build step — aspect-wise points, group scoring, and override will open here.');
+  }
+
   function userLogout(){
     session={ loginId:'', name:'', role:'', scope:'' };
     document.getElementById('uId').value=''; document.getElementById('uPw').value='';
