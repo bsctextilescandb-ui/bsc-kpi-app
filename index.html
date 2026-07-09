@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>BSC KPI System</title>
+<title>KPI System</title>
 <style>
   :root{
     --navy:#1E2D5A; --gold:#B8860B; --ivory:#F9F7F0;
@@ -20,7 +20,7 @@
   .sub{color:var(--gold); font-style:italic; margin:0 0 22px}
 
   .steps{display:flex; gap:6px; margin-bottom:24px; flex-wrap:wrap}
-  .step{flex:1; min-width:120px; padding:8px 10px; border-radius:8px; background:#fff; border:1px solid var(--line); font-size:12.5px; color:var(--muted); display:flex; align-items:center; gap:8px}
+  .step{flex:1; min-width:110px; padding:8px 10px; border-radius:8px; background:#fff; border:1px solid var(--line); font-size:12.5px; color:var(--muted); display:flex; align-items:center; gap:8px}
   .step .n{width:20px; height:20px; border-radius:50%; background:var(--line); display:grid; place-items:center; font-size:12px; color:#fff; flex:none}
   .step.active{border-color:var(--navy); color:var(--navy); font-weight:bold}
   .step.active .n{background:var(--navy)}
@@ -31,8 +31,9 @@
   .card h2{color:var(--navy); font-size:18px; margin:0 0 4px}
   .card p.desc{color:var(--muted); font-size:14px; margin:0 0 16px}
 
-  label{display:block; font-size:13px; font-weight:bold; color:var(--navy); margin:0 0 6px}
-  input[type=text], select{width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-family:inherit; font-size:14px; background:#fff; color:var(--ink)}
+  label{display:block; font-size:13px; font-weight:bold; color:var(--navy); margin:14px 0 6px}
+  label:first-child{margin-top:0}
+  input[type=text], input[type=password], select{width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; font-family:inherit; font-size:14px; background:#fff; color:var(--ink)}
   input:focus, select:focus{outline:none; border-color:var(--navy)}
 
   .map-row{display:grid; grid-template-columns:1fr 28px 1.3fr; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line)}
@@ -63,44 +64,76 @@
   .spinner{display:inline-block; width:14px; height:14px; border:2px solid rgba(255,255,255,.4); border-top-color:#fff; border-radius:50%; animation:spin .7s linear infinite; vertical-align:-2px; margin-right:6px}
   @keyframes spin{to{transform:rotate(360deg)}}
   .center{text-align:center; padding:40px 0; color:var(--muted)}
+  .lockline{font-size:12px; color:var(--muted); margin-top:14px; text-align:center}
 </style>
 </head>
 <body>
 <div class="wrap">
   <div class="brandbar">
-    <div class="l">BSC Textiles Pvt. Ltd. — Belagavi</div>
-    <div class="r">KPI System</div>
+    <div class="l" id="brandName">KPI System</div>
+    <div class="r" id="brandRight">Store-wide KPI</div>
   </div>
 
-  <!-- LOADING (on first load, while checking status) -->
   <div id="loading" class="center">Loading…</div>
+
+  <!-- SUPER ADMIN LOGIN -->
+  <div id="login" class="hidden">
+    <h1>Super Admin</h1>
+    <p class="sub">Restricted — setup &amp; configuration access</p>
+    <div class="card" style="max-width:420px">
+      <label>Super Admin ID</label>
+      <input type="text" id="saId" placeholder="ID" autocomplete="off">
+      <label>Password</label>
+      <input type="password" id="saPw" placeholder="Password" autocomplete="off"
+             onkeydown="if(event.key==='Enter') doLogin()">
+      <div class="actions">
+        <span></span>
+        <button class="primary" id="btnLogin" onclick="doLogin()">Login</button>
+      </div>
+      <div id="loginMsg"></div>
+    </div>
+  </div>
 
   <!-- SETUP WIZARD -->
   <div id="wizard" class="hidden">
-    <h1>Store-wide KPI — Setup</h1>
-    <p class="sub">One-time configuration by the Admin</p>
+    <h1>Setup</h1>
+    <p class="sub">One-time configuration by the Super Admin</p>
 
     <div class="steps">
-      <div class="step active" id="stp-1"><span class="n">1</span> Link storage</div>
-      <div class="step" id="stp-2"><span class="n">2</span> Link master</div>
-      <div class="step" id="stp-3"><span class="n">3</span> Map columns</div>
-      <div class="step" id="stp-4"><span class="n">4</span> Preview &amp; save</div>
+      <div class="step active" id="stp-0"><span class="n">0</span> Client</div>
+      <div class="step" id="stp-1"><span class="n">1</span> Storage</div>
+      <div class="step" id="stp-2"><span class="n">2</span> Master</div>
+      <div class="step" id="stp-3"><span class="n">3</span> Map</div>
+      <div class="step" id="stp-4"><span class="n">4</span> Save</div>
     </div>
 
-    <!-- STEP 1 -->
-    <div class="card" id="card-1">
+    <!-- STEP 0 : client name -->
+    <div class="card" id="card-0">
+      <h2>Step 0 — Client name</h2>
+      <p class="desc">Enter the client / store name. It appears across the app and on records. No code change needed for a new client.</p>
+      <label>Client name</label>
+      <input type="text" id="clientName" placeholder="e.g. BSC Textiles Pvt. Ltd. — Belagavi">
+      <div class="actions">
+        <span></span>
+        <button class="primary" id="btnClient" onclick="doClient()">Save &amp; continue</button>
+      </div>
+      <div id="clientMsg"></div>
+    </div>
+
+    <!-- STEP 1 : storage -->
+    <div class="card hidden" id="card-1">
       <h2>Step 1 — Link the storage sheet</h2>
       <p class="desc">Create an empty Google Sheet, share it with the project account, and paste its link. The app builds all record tabs inside it automatically.</p>
       <label>Storage sheet link</label>
       <input type="text" id="storageUrl" placeholder="https://docs.google.com/spreadsheets/d/....">
       <div class="actions">
-        <span></span>
+        <button class="ghost" onclick="goStep(0)">Back</button>
         <button class="primary" id="btnInit" onclick="doInit()">Build storage tabs</button>
       </div>
       <div id="initResult"></div>
     </div>
 
-    <!-- STEP 2 -->
+    <!-- STEP 2 : master -->
     <div class="card hidden" id="card-2">
       <h2>Step 2 — Link the Employee Master</h2>
       <p class="desc">Paste the full link of the Employee Master sheet. It must be shared with the project account.</p>
@@ -113,7 +146,7 @@
       <div id="headerResult"></div>
     </div>
 
-    <!-- STEP 3 -->
+    <!-- STEP 3 : mapping -->
     <div class="card hidden" id="card-3">
       <h2>Step 3 — Map columns</h2>
       <p class="desc">Match each field the app needs to a column from your master sheet.</p>
@@ -125,7 +158,7 @@
       <div id="mapMsg"></div>
     </div>
 
-    <!-- STEP 4 -->
+    <!-- STEP 4 : preview + save -->
     <div class="card hidden" id="card-4">
       <h2>Step 4 — Confirm &amp; save</h2>
       <p class="desc">Check the sample below. If it looks right, save the setup.</p>
@@ -138,19 +171,19 @@
     </div>
   </div>
 
-  <!-- APP HOME (after setup is complete) -->
+  <!-- APP HOME -->
   <div id="home" class="hidden">
-    <h1>Store-wide KPI</h1>
+    <h1 id="homeTitle">Store-wide KPI</h1>
     <p class="sub">Setup complete — modules coming next</p>
     <div class="card">
-      <div class="note ok">The app is linked to your master and storage sheets.</div>
+      <div class="note ok">The app is linked to the master and storage sheets.</div>
       <p style="color:var(--muted); font-size:14px; margin-top:14px">
         Next build stages will appear here: App Users &amp; login, Hierarchy setup,
         KPI Master builder, Scoring, and the Monthly lock.
       </p>
       <div class="actions">
         <span></span>
-        <button class="ghost" onclick="reopenSetup()">View / edit setup</button>
+        <button class="ghost" onclick="reopenSetup()">Edit setup (Super Admin)</button>
       </div>
     </div>
   </div>
@@ -161,15 +194,14 @@
    * ONE THING TO EDIT PER CLIENT:
    * paste this client's Apps Script Web App /exec URL.
    *****************************************************/
-  var EXEC_URL = 'https://script.google.com/macros/s/AKfycbwIs9sLTPTMCkdPXA7GQ8vuh-9ZOvgcjwKy0HFFwMG_8XpCN2C3LlbydpYCQe920_FI/exec';
+  var EXEC_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
 
   var FIELD_LABELS = {
     EmpID:'Emp ID', Name:'Name', Designation:'Designation',
     DeptSection:'Department / Section', Floor:'Floor', ActiveStatus:'Active Status'
   };
-  var state = { headers:[], mapping:{} };
+  var state = { headers:[], mapping:{}, id:'', pw:'', clientName:'' };
 
-  // ---- backend call (text/plain avoids CORS preflight on Apps Script) ----
   function callApi(action, payload){
     return fetch(EXEC_URL, {
       method:'POST',
@@ -177,8 +209,14 @@
       body: JSON.stringify({ action:action, payload:payload||{} })
     }).then(function(r){ return r.json(); });
   }
+  // attach super-admin creds to guarded calls
+  function guarded(p){ p=p||{}; p._id=state.id; p._pw=state.pw; return p; }
 
-  // ---- on load: decide wizard vs home ----
+  function setBrand(name){
+    document.getElementById('brandName').textContent = name || 'KPI System';
+    document.getElementById('homeTitle').textContent = (name ? name + ' — ' : '') + 'Store-wide KPI';
+  }
+
   window.addEventListener('DOMContentLoaded', function(){
     if(EXEC_URL.indexOf('PASTE_') === 0){
       document.getElementById('loading').innerHTML =
@@ -187,10 +225,11 @@
     }
     callApi('getStatus', {}).then(function(res){
       document.getElementById('loading').classList.add('hidden');
+      if(res.ok && res.data.clientName) setBrand(res.data.clientName);
       if(res.ok && res.data.setupComplete){
-        document.getElementById('home').classList.remove('hidden');
+        show('home');
       } else {
-        document.getElementById('wizard').classList.remove('hidden');
+        show('login'); // setup not done -> must log in as super admin first
       }
     }).catch(function(){
       document.getElementById('loading').innerHTML =
@@ -198,15 +237,39 @@
     });
   });
 
-  function reopenSetup(){
-    document.getElementById('home').classList.add('hidden');
-    document.getElementById('wizard').classList.remove('hidden');
-    goStep(1);
+  function show(id){
+    ['login','wizard','home'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
+    document.getElementById(id).classList.remove('hidden');
   }
 
+  // ---------- LOGIN ----------
+  function doLogin(){
+    var id=document.getElementById('saId').value.trim();
+    var pw=document.getElementById('saPw').value;
+    if(!id || !pw){ showNote('loginMsg','err','Enter ID and password.'); return; }
+    var b=document.getElementById('btnLogin'); stash(b); busy(b,true,'Checking…');
+    callApi('superAdminLogin', { id:id, pw:pw }).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('loginMsg','err',res.error); return; }
+      state.id=id; state.pw=pw;               // held in memory for guarded calls
+      // decide where to enter the wizard
+      callApi('getStatus', {}).then(function(st){
+        show('wizard');
+        if(st.ok && st.data.clientName){
+          state.clientName=st.data.clientName;
+          document.getElementById('clientName').value=st.data.clientName;
+        }
+        goStep(0);
+      });
+    }).catch(function(e){ busy(b,false); showNote('loginMsg','err',String(e)); });
+  }
+
+  function reopenSetup(){ show('login'); }
+
+  // ---------- WIZARD NAV ----------
   function goStep(n){
-    for(var i=1;i<=4;i++){
-      document.getElementById('card-'+i).classList.toggle('hidden', i!==n);
+    for(var i=0;i<=4;i++){
+      var c=document.getElementById('card-'+i); if(c) c.classList.toggle('hidden', i!==n);
       document.getElementById('stp-'+i).classList.toggle('active', i===n);
     }
   }
@@ -214,7 +277,20 @@
   function stash(btn){ if(!btn.dataset.label) btn.dataset.label=btn.innerHTML; }
   function busy(btn,on,label){ btn.disabled=on; btn.innerHTML = on ? '<span class="spinner"></span>'+(label||'Working…') : btn.dataset.label; }
 
-  // ---------- STEP 1 ----------
+  // ---------- STEP 0 : client ----------
+  function doClient(){
+    var name=document.getElementById('clientName').value.trim();
+    if(!name){ showNote('clientMsg','err','Enter the client name.'); return; }
+    var b=document.getElementById('btnClient'); stash(b); busy(b,true,'Saving…');
+    callApi('saveClientName', guarded({ clientName:name })).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('clientMsg','err',res.error); return; }
+      state.clientName=name; setBrand(name); markDone(0);
+      setTimeout(function(){ goStep(1); }, 400);
+    }).catch(function(e){ busy(b,false); showNote('clientMsg','err',String(e)); });
+  }
+
+  // ---------- STEP 1 : storage ----------
   function doInit(){
     var url=document.getElementById('storageUrl').value.trim();
     if(!url){ showNote('initResult','err','Paste the storage sheet link first.'); return; }
@@ -235,7 +311,7 @@
     }).catch(function(e){ busy(b,false); showNote('initResult','err',String(e)); });
   }
 
-  // ---------- STEP 2 ----------
+  // ---------- STEP 2 : master ----------
   function doHeaders(){
     var url=document.getElementById('masterUrl').value.trim();
     if(!url){ showNote('headerResult','err','Paste the master sheet link first.'); return; }
@@ -243,15 +319,13 @@
     callApi('readMasterHeaders', { masterUrl:url }).then(function(res){
       busy(b,false);
       if(!res.ok){ showNote('headerResult','err',res.error); return; }
-      state.headers = res.data.headers;
-      buildMapRows();
-      markDone(2);
+      state.headers=res.data.headers; buildMapRows(); markDone(2);
       showNote('headerResult','ok','Found '+state.headers.length+' columns.');
       setTimeout(function(){ goStep(3); }, 500);
     }).catch(function(e){ busy(b,false); showNote('headerResult','err',String(e)); });
   }
 
-  // ---------- STEP 3 ----------
+  // ---------- STEP 3 : map ----------
   function buildMapRows(){
     var html='';
     Object.keys(FIELD_LABELS).forEach(function(f){
@@ -281,7 +355,7 @@
     }).catch(function(e){ showNote('mapMsg','err',String(e)); });
   }
 
-  // ---------- STEP 4 ----------
+  // ---------- STEP 4 : save ----------
   function renderPreview(rows){
     if(!rows || !rows.length){ document.getElementById('previewBox').innerHTML='<div class="note warn">No data rows found in the master.</div>'; return; }
     var cols=Object.keys(FIELD_LABELS);
@@ -290,11 +364,10 @@
     h+='</table>';
     document.getElementById('previewBox').innerHTML=h;
   }
-
   function doSave(){
     var b=document.getElementById('btnSave'); stash(b); busy(b,true,'Saving…');
     var url=document.getElementById('masterUrl').value.trim();
-    callApi('saveSetup', { masterUrl:url, mapping:state.mapping }).then(function(res){
+    callApi('saveSetup', guarded({ masterUrl:url, mapping:state.mapping })).then(function(res){
       busy(b,false);
       if(!res.ok){ showNote('saveMsg','err',res.error); return; }
       markDone(4);
