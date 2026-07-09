@@ -180,8 +180,8 @@
       <p style="color:var(--muted); font-size:14px; margin-top:14px">Admin configuration (Super Admin access):</p>
       <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px">
         <button class="ghost" onclick="openModule('kpi')">KPI Master builder</button>
+        <button class="ghost" onclick="openModule('hier')">Hierarchy mapping</button>
         <button class="ghost" onclick="openModule('setup')">Edit setup</button>
-        <button class="ghost" disabled>Hierarchy mapping (next)</button>
         <button class="ghost" disabled>User access (next)</button>
       </div>
     </div>
@@ -242,6 +242,20 @@
       <div id="mapDesignMsg"></div>
     </div>
   </div>
+
+  <!-- HIERARCHY MAPPING -->
+  <div id="hier" class="hidden">
+    <h1>Hierarchy mapping</h1>
+    <p class="sub">For each designation, set who can update — in order. First scores; later can override.</p>
+    <div class="card">
+      <div id="hierList"></div>
+      <div class="actions">
+        <button class="ghost" onclick="backHome()">Back</button>
+        <button class="primary" id="btnSaveHier" onclick="saveHier()">Save hierarchy</button>
+      </div>
+      <div id="hierMsg"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -293,7 +307,7 @@
   });
 
   function show(id){
-    ['login','wizard','home','kpi'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
+    ['login','wizard','home','kpi','hier'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
     document.getElementById(id).classList.remove('hidden');
   }
 
@@ -312,6 +326,7 @@
         if(configured){ state.clientName=st.data.clientName; }
         // route based on where login was triggered from
         if(state.pending === 'kpi'){ state.pending=null; enterKpi(); return; }
+        if(state.pending === 'hier'){ state.pending=null; enterHier(); return; }
         if(state.pending === 'setup' || !configured){
           state.pending=null;
           show('wizard');
@@ -329,6 +344,7 @@
   function openModule(which){
     if(state.id && state.pw){ // already authorised this session
       if(which==='kpi') return enterKpi();
+      if(which==='hier') return enterHier();
       if(which==='setup'){ show('wizard'); goStep(0); return; }
     }
     state.pending = which;
@@ -464,6 +480,75 @@
       showNote('mapDesignMsg','ok','Mapping saved — '+res.data.count+' designations mapped.');
     }).catch(function(e){ busy(b,false); showNote('mapDesignMsg','err',String(e)); });
   }
+
+  // ================= HIERARCHY MAPPING =================
+  var hier = { designations:[], map:{}, pool:[] };
+  var STANDARD_ROLES = ['Section Incharge','Floor Manager','Store Manager','Department Head','Management','HR'];
+
+  function enterHier(){
+    show('hier');
+    document.getElementById('hierList').innerHTML='<div style="color:var(--muted); font-size:13px">Loading…</div>';
+    Promise.all([ callApi('listDesignations', {}), callApi('getHierarchyMap', {}) ]).then(function(r){
+      hier.designations = (r[0].ok? r[0].data.designations : []) || [];
+      hier.map = (r[1].ok? r[1].data.map : {}) || {};
+      // role pool = designations from master + standard supervisory roles (deduped)
+      var pool={}; hier.designations.forEach(function(d){ pool[d]=1; });
+      STANDARD_ROLES.forEach(function(r){ pool[r]=1; });
+      hier.pool = Object.keys(pool).sort();
+      renderHier();
+    });
+  }
+
+  function renderHier(){
+    var box=document.getElementById('hierList');
+    if(!hier.designations.length){ box.innerHTML='<div style="color:var(--muted); font-size:13px">No designations found in master.</div>'; return; }
+    box.innerHTML = hier.designations.map(function(d){
+      var roles = hier.map[d] || [];
+      var chips = roles.map(function(role,i){
+        return '<span class="chip" style="display:inline-flex; align-items:center; gap:6px">'+
+          '<b style="color:var(--gold)">'+(i+1)+'.</b> '+esc(role)+
+          ' <a onclick="hierMove(\''+jsq(d)+'\','+i+',-1)" style="cursor:pointer; color:var(--muted)" title="up">▲</a>'+
+          '<a onclick="hierMove(\''+jsq(d)+'\','+i+',1)" style="cursor:pointer; color:var(--muted)" title="down">▼</a>'+
+          '<a onclick="hierRemove(\''+jsq(d)+'\','+i+')" style="cursor:pointer; color:var(--err)" title="remove">✕</a></span>';
+      }).join(' ');
+      var opts = hier.pool.map(function(p){ return '<option value="'+esc(p)+'">'+esc(p)+'</option>'; }).join('');
+      return '<div style="border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px">'+
+        '<div style="font-weight:bold; color:var(--navy); margin-bottom:8px">'+esc(d)+'</div>'+
+        '<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-bottom:10px">'+
+          (chips || '<span style="color:var(--muted); font-size:12.5px">No updaters yet</span>')+'</div>'+
+        '<div style="display:flex; gap:6px; align-items:center">'+
+          '<select id="pick-'+cssId(d)+'" style="max-width:220px">'+opts+'</select>'+
+          '<button style="font-size:12px; padding:6px 12px" onclick="hierAdd(\''+jsq(d)+'\')">+ Add role</button>'+
+        '</div></div>';
+    }).join('');
+  }
+
+  function hierAdd(d){
+    var sel=document.getElementById('pick-'+cssId(d));
+    var role=sel.value;
+    if(!hier.map[d]) hier.map[d]=[];
+    if(hier.map[d].indexOf(role)>=0){ showNote('hierMsg','warn',role+' already added for '+d+'.'); return; }
+    hier.map[d].push(role); renderHier();
+  }
+  function hierRemove(d,i){ hier.map[d].splice(i,1); renderHier(); }
+  function hierMove(d,i,dir){
+    var arr=hier.map[d]; var j=i+dir;
+    if(j<0 || j>=arr.length) return;
+    var t=arr[i]; arr[i]=arr[j]; arr[j]=t; renderHier();
+  }
+
+  function saveHier(){
+    var b=document.getElementById('btnSaveHier'); stash(b); busy(b,true,'Saving…');
+    callApi('saveHierarchyMap', guarded({ map:hier.map })).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('hierMsg','err',res.error); return; }
+      showNote('hierMsg','ok','Hierarchy saved — '+res.data.count+' role assignments across designations.');
+    }).catch(function(e){ busy(b,false); showNote('hierMsg','err',String(e)); });
+  }
+
+  // small helpers for safe ids/quotes in generated handlers
+  function cssId(s){ return String(s).replace(/[^a-zA-Z0-9]/g,'_'); }
+  function jsq(s){ return String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'"); }
 
   // ---------- WIZARD NAV ----------
   function goStep(n){
