@@ -174,17 +174,72 @@
   <!-- APP HOME -->
   <div id="home" class="hidden">
     <h1 id="homeTitle">Store-wide KPI</h1>
-    <p class="sub">Setup complete — modules coming next</p>
+    <p class="sub">Setup complete</p>
     <div class="card">
       <div class="note ok">The app is linked to the master and storage sheets.</div>
-      <p style="color:var(--muted); font-size:14px; margin-top:14px">
-        Next build stages will appear here: App Users &amp; login, Hierarchy setup,
-        KPI Master builder, Scoring, and the Monthly lock.
-      </p>
+      <p style="color:var(--muted); font-size:14px; margin-top:14px">Admin configuration (Super Admin access):</p>
+      <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:8px">
+        <button class="ghost" onclick="openModule('kpi')">KPI Master builder</button>
+        <button class="ghost" onclick="openModule('setup')">Edit setup</button>
+        <button class="ghost" disabled>Hierarchy mapping (next)</button>
+        <button class="ghost" disabled>User access (next)</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- KPI MASTER BUILDER -->
+  <div id="kpi" class="hidden">
+    <h1>KPI Master</h1>
+    <p class="sub">Create KPI sets, then map them to designations</p>
+
+    <div class="card">
+      <label>KPI set</label>
+      <div style="display:flex; gap:8px; align-items:center">
+        <select id="setPicker" onchange="loadSet()"></select>
+        <button onclick="newSet()">+ New set</button>
+      </div>
+      <div style="margin-top:6px"><input type="text" id="setName" placeholder="Set name — e.g. Sales Executive KPI"></div>
+
+      <div id="aspectList" style="margin-top:16px"></div>
+
+      <!-- add aspect -->
+      <div style="margin-top:14px; padding:14px; background:var(--ivory); border:1px dashed var(--line); border-radius:10px">
+        <div style="font-weight:bold; color:var(--navy); font-size:13px; margin-bottom:10px">+ Add aspect</div>
+        <input type="text" id="aName" placeholder="Aspect name — e.g. Sales achievement">
+        <input type="text" id="aDesc" placeholder="Description / how to measure" style="margin-top:8px">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-top:8px">
+          <input type="text" id="aWt" placeholder="Weightage %" style="width:120px">
+          <select id="aType" style="width:150px"><option value="Individual">Individual</option><option value="Group">Group</option></select>
+          <label style="display:flex; align-items:center; gap:6px; font-weight:normal; color:var(--muted); margin:0"><input type="checkbox" id="aHr" style="width:auto"> HR-shared</label>
+          <button class="primary" onclick="addAspect()">Add</button>
+        </div>
+      </div>
+
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:12px">
+        <span style="color:var(--muted); font-size:13px">Total weightage</span>
+        <span id="totalWt" style="font-weight:bold">0%</span>
+      </div>
+
+      <div class="actions">
+        <div style="display:flex; gap:8px">
+          <button class="ghost" onclick="backHome()">Back</button>
+          <button class="ghost" onclick="delSet()">Delete set</button>
+        </div>
+        <button class="primary" id="btnSaveSet" onclick="saveSet()">Save set</button>
+      </div>
+      <div id="kpiMsg"></div>
+    </div>
+
+    <!-- map to designations -->
+    <div class="card">
+      <h2>Map designations → KPI set</h2>
+      <p class="desc">Each designation from the master picks the KPI set that applies to it.</p>
+      <div id="mapDesigns"></div>
       <div class="actions">
         <span></span>
-        <button class="ghost" onclick="reopenSetup()">Edit setup (Super Admin)</button>
+        <button class="primary" id="btnSaveMap" onclick="saveDesignMap()">Save mapping</button>
       </div>
+      <div id="mapDesignMsg"></div>
     </div>
   </div>
 </div>
@@ -194,7 +249,7 @@
    * ONE THING TO EDIT PER CLIENT:
    * paste this client's Apps Script Web App /exec URL.
    *****************************************************/
-  var EXEC_URL = 'https://script.google.com/macros/s/AKfycbwIs9sLTPTMCkdPXA7GQ8vuh-9ZOvgcjwKy0HFFwMG_8XpCN2C3LlbydpYCQe920_FI/exec';
+  var EXEC_URL = 'PASTE_YOUR_APPS_SCRIPT_EXEC_URL_HERE';
 
   var FIELD_LABELS = {
     EmpID:'Emp ID', Name:'Name', Designation:'Designation',
@@ -238,7 +293,7 @@
   });
 
   function show(id){
-    ['login','wizard','home'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
+    ['login','wizard','home','kpi'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
     document.getElementById(id).classList.remove('hidden');
   }
 
@@ -252,19 +307,163 @@
       busy(b,false);
       if(!res.ok){ showNote('loginMsg','err',res.error); return; }
       state.id=id; state.pw=pw;               // held in memory for guarded calls
-      // decide where to enter the wizard
       callApi('getStatus', {}).then(function(st){
-        show('wizard');
-        if(st.ok && st.data.clientName){
-          state.clientName=st.data.clientName;
-          document.getElementById('clientName').value=st.data.clientName;
+        var configured = st.ok && st.data.clientName;
+        if(configured){ state.clientName=st.data.clientName; }
+        // route based on where login was triggered from
+        if(state.pending === 'kpi'){ state.pending=null; enterKpi(); return; }
+        if(state.pending === 'setup' || !configured){
+          state.pending=null;
+          show('wizard');
+          if(configured) document.getElementById('clientName').value=st.data.clientName;
+          goStep(0);
+          return;
         }
-        goStep(0);
+        // default after first-ever setup
+        show('wizard'); goStep(0);
       });
     }).catch(function(e){ busy(b,false); showNote('loginMsg','err',String(e)); });
   }
 
-  function reopenSetup(){ show('login'); }
+  // Any admin module requires super-admin login first (unless already in this session)
+  function openModule(which){
+    if(state.id && state.pw){ // already authorised this session
+      if(which==='kpi') return enterKpi();
+      if(which==='setup'){ show('wizard'); goStep(0); return; }
+    }
+    state.pending = which;
+    show('login');
+  }
+  function backHome(){ show('home'); }
+
+  // ================= KPI MASTER BUILDER =================
+  var kpi = { sets:{}, names:[], current:[], designations:[], designMap:{} };
+
+  function enterKpi(){
+    show('kpi');
+    Promise.all([
+      callApi('listKpiSets', {}),
+      callApi('listDesignations', {}),
+      callApi('getDesignationKpiMap', {})
+    ]).then(function(r){
+      kpi.sets = (r[0].ok? r[0].data.sets : {}) || {};
+      kpi.names = (r[0].ok? r[0].data.names : []) || [];
+      kpi.designations = (r[1].ok? r[1].data.designations : []) || [];
+      kpi.designMap = (r[2].ok? r[2].data.map : {}) || {};
+      renderSetPicker();
+      renderDesignMap();
+      if(kpi.names.length){ document.getElementById('setPicker').value=kpi.names[0]; loadSet(); }
+      else newSet();
+    });
+  }
+
+  function renderSetPicker(){
+    var sel=document.getElementById('setPicker');
+    sel.innerHTML = '<option value="">— select a set —</option>' +
+      kpi.names.map(function(n){ return '<option value="'+esc(n)+'">'+esc(n)+'</option>'; }).join('');
+  }
+  function newSet(){
+    document.getElementById('setPicker').value='';
+    document.getElementById('setName').value='';
+    kpi.current=[]; renderAspects();
+  }
+  function loadSet(){
+    var name=document.getElementById('setPicker').value;
+    if(!name){ newSet(); return; }
+    document.getElementById('setName').value=name;
+    kpi.current = (kpi.sets[name]||[]).map(function(a){ return Object.assign({},a); });
+    renderAspects();
+  }
+  function addAspect(){
+    var a={
+      aspect:document.getElementById('aName').value.trim(),
+      description:document.getElementById('aDesc').value.trim(),
+      weightage:Number(document.getElementById('aWt').value)||0,
+      howToMeasure:document.getElementById('aDesc').value.trim(),
+      type:document.getElementById('aType').value,
+      hrShared:document.getElementById('aHr').checked
+    };
+    if(!a.aspect){ showNote('kpiMsg','err','Aspect name required.'); return; }
+    if(!a.weightage){ showNote('kpiMsg','err','Weightage required.'); return; }
+    kpi.current.push(a);
+    document.getElementById('aName').value='';
+    document.getElementById('aDesc').value='';
+    document.getElementById('aWt').value='';
+    document.getElementById('aType').value='Individual';
+    document.getElementById('aHr').checked=false;
+    renderAspects();
+  }
+  function removeAspect(i){ kpi.current.splice(i,1); renderAspects(); }
+  function renderAspects(){
+    var box=document.getElementById('aspectList'); var total=0;
+    if(!kpi.current.length){ box.innerHTML='<div style="color:var(--muted); font-size:13px">No aspects yet.</div>'; }
+    else{
+      box.innerHTML = kpi.current.map(function(a,i){
+        total+=Number(a.weightage)||0;
+        var badges='<span class="chip">'+(a.type==='Group'?'Group':'Individual')+'</span>'+
+                   (a.hrShared?' <span class="chip">HR-shared</span>':'');
+        return '<div style="border:1px solid var(--line); border-radius:10px; padding:10px 12px; margin-bottom:8px">'+
+          '<div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px">'+
+            '<div><div style="font-weight:bold">'+esc(a.aspect)+'</div>'+
+            '<div style="color:var(--muted); font-size:12.5px; margin-top:2px">'+esc(a.description||'')+'</div>'+
+            '<div style="margin-top:6px">'+badges+'</div></div>'+
+            '<div style="text-align:right; white-space:nowrap">'+
+              '<div style="font-weight:bold">'+(Number(a.weightage)||0)+'%</div>'+
+              '<button style="font-size:11px; padding:4px 8px; margin-top:6px" onclick="removeAspect('+i+')">Remove</button>'+
+            '</div></div></div>';
+      }).join('');
+    }
+    var tEl=document.getElementById('totalWt');
+    tEl.textContent=total+'%';
+    tEl.style.color = (Math.round(total)===100)? 'var(--ok)' : 'var(--warn)';
+  }
+
+  function saveSet(){
+    var name=document.getElementById('setName').value.trim();
+    if(!name){ showNote('kpiMsg','err','Enter a set name.'); return; }
+    var b=document.getElementById('btnSaveSet'); stash(b); busy(b,true,'Saving…');
+    callApi('saveKpiSet', guarded({ setName:name, aspects:kpi.current })).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('kpiMsg','err',res.error); return; }
+      showNote('kpiMsg','ok','Saved “'+name+'” ('+res.data.aspectCount+' aspects).');
+      enterKpi(); // refresh lists
+    }).catch(function(e){ busy(b,false); showNote('kpiMsg','err',String(e)); });
+  }
+  function delSet(){
+    var name=document.getElementById('setName').value.trim();
+    if(!name){ showNote('kpiMsg','err','No set selected.'); return; }
+    if(!confirm('Delete KPI set “'+name+'”? Designation mappings to it will also be removed.')) return;
+    callApi('deleteKpiSet', guarded({ setName:name })).then(function(res){
+      if(!res.ok){ showNote('kpiMsg','err',res.error); return; }
+      showNote('kpiMsg','ok','Deleted “'+name+'”.');
+      enterKpi();
+    });
+  }
+
+  // ---- designation -> set mapping ----
+  function renderDesignMap(){
+    var box=document.getElementById('mapDesigns');
+    if(!kpi.designations.length){ box.innerHTML='<div style="color:var(--muted); font-size:13px">No designations found in master.</div>'; return; }
+    box.innerHTML = kpi.designations.map(function(d){
+      var chosen = kpi.designMap[d]||'';
+      var opts='<option value="">— none —</option>'+
+        kpi.names.map(function(n){ return '<option value="'+esc(n)+'"'+(n===chosen?' selected':'')+'>'+esc(n)+'</option>'; }).join('');
+      return '<div class="map-row"><span class="fld">'+esc(d)+'</span><span class="arw">→</span>'+
+             '<select data-design="'+esc(d)+'">'+opts+'</select></div>';
+    }).join('');
+  }
+  function saveDesignMap(){
+    var maps=[];
+    document.querySelectorAll('#mapDesigns select').forEach(function(s){
+      if(s.value) maps.push({ designation:s.getAttribute('data-design'), setName:s.value });
+    });
+    var b=document.getElementById('btnSaveMap'); stash(b); busy(b,true,'Saving…');
+    callApi('saveDesignationKpiMap', guarded({ maps:maps })).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('mapDesignMsg','err',res.error); return; }
+      showNote('mapDesignMsg','ok','Mapping saved — '+res.data.count+' designations mapped.');
+    }).catch(function(e){ busy(b,false); showNote('mapDesignMsg','err',String(e)); });
+  }
 
   // ---------- WIZARD NAV ----------
   function goStep(n){
