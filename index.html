@@ -572,7 +572,6 @@
 
   // ================= HIERARCHY MAPPING =================
   var hier = { designations:[], map:{}, pool:[] };
-  var STANDARD_ROLES = ['Section Incharge','Floor Manager','Store Manager','Department Head','Management','HR'];
 
   function enterHier(){
     show('hier');
@@ -580,10 +579,8 @@
     Promise.all([ callApi('listDesignations', {}), callApi('getHierarchyMap', {}) ]).then(function(r){
       hier.designations = (r[0].ok? r[0].data.designations : []) || [];
       hier.map = (r[1].ok? r[1].data.map : {}) || {};
-      // role pool = designations from master + standard supervisory roles (deduped)
-      var pool={}; hier.designations.forEach(function(d){ pool[d]=1; });
-      STANDARD_ROLES.forEach(function(r){ pool[r]=1; });
-      hier.pool = Object.keys(pool).sort();
+      // role pool = designations from master only (deduped, case-insensitive)
+      hier.pool = hier.designations.slice();
       renderHier();
     });
   }
@@ -641,8 +638,6 @@
 
   // ================= USER ACCESS (Super Admin) =================
   var ua = { employees:[], floors:[], sections:[], editing:null };
-  var USER_ROLES = ['Section Incharge','Floor Manager','Department Head','Store Manager','Management','HR'];
-  var STORE_WIDE_ROLES = ['Store Manager','Management','HR'];
 
   function enterUsers(){
     show('users');
@@ -652,12 +647,6 @@
       ua.employees=res.data.employees||[]; ua.floors=res.data.floors||[]; ua.sections=res.data.sections||[];
       renderEmps();
     });
-  }
-
-  function scopeOptionsFor(role, current){
-    if(STORE_WIDE_ROLES.indexOf(role)>=0) return {fixed:'Store-wide'};
-    var list = (role==='Floor Manager') ? ua.floors : ua.sections; // section incharge + dept head use sections
-    return {list:list, current:current||''};
   }
 
   function renderEmps(){
@@ -672,17 +661,22 @@
       var meta = esc(e.designation)+' · '+esc(e.dept||'')+(e.floor?(' · '+esc(e.floor)):'');
       var right;
       if(ua.editing===e.empId){
-        var roleOpts=USER_ROLES.map(function(r){ return '<option value="'+r+'"'+(e.role===r?' selected':'')+'>'+r+'</option>'; }).join('');
-        right='<div style="display:flex; flex-direction:column; gap:6px; min-width:230px">'+
-          '<select id="role-'+cssId(e.empId)+'" onchange="onRoleChange(\''+jsq(e.empId)+'\')">'+
-            '<option value="">— role —</option>'+roleOpts+'</select>'+
-          '<span id="scopeWrap-'+cssId(e.empId)+'">'+scopeControl(e.role, e.scope, e.empId)+'</span>'+
+        right='<div style="display:flex; flex-direction:column; gap:6px; min-width:240px">'+
+          '<div style="font-size:12px; color:var(--muted)">Role (from designation): <b style="color:var(--navy)">'+esc(e.designation)+'</b></div>'+
+          '<select id="stype-'+cssId(e.empId)+'" onchange="onScopeType(\''+jsq(e.empId)+'\')">'+
+            '<option value="">— scope —</option>'+
+            '<option value="Store-wide"'+(e.scopeType==='Store-wide'?' selected':'')+'>Store-wide</option>'+
+            '<option value="Floor"'+(e.scopeType==='Floor'?' selected':'')+'>Floor</option>'+
+            '<option value="Section"'+(e.scopeType==='Section'?' selected':'')+'>Section</option>'+
+          '</select>'+
+          '<span id="svalWrap-'+cssId(e.empId)+'">'+scopeValueControl(e.scopeType, e.scopeValue, e.empId)+'</span>'+
           '<div style="display:flex; gap:6px; justify-content:flex-end">'+
             '<button style="font-size:12px; padding:6px 10px" onclick="cancelEdit()">Cancel</button>'+
-            '<button class="primary" style="font-size:12px; padding:6px 10px" onclick="saveUser(\''+jsq(e.empId)+'\',\''+jsq(e.name)+'\')">Save</button>'+
+            '<button class="primary" style="font-size:12px; padding:6px 10px" onclick="saveUser(\''+jsq(e.empId)+'\')">Save</button>'+
           '</div></div>';
       } else if(e.hasAccess){
-        right='<div style="text-align:right"><div><span class="chip">'+esc(e.role)+'</span> <span class="chip">'+esc(e.scope||'—')+'</span></div>'+
+        var scopeLabel = e.scopeType==='Store-wide' ? 'Store-wide' : (e.scopeType+': '+(e.scopeValue||'—'));
+        right='<div style="text-align:right"><div><span class="chip">'+esc(e.role)+'</span> <span class="chip">'+esc(scopeLabel)+'</span></div>'+
           '<div style="display:flex; gap:6px; justify-content:flex-end; margin-top:6px">'+
             '<button style="font-size:11px; padding:4px 8px" onclick="editUser(\''+jsq(e.empId)+'\')">Edit</button>'+
             '<button style="font-size:11px; padding:4px 8px" onclick="resetPw(\''+jsq(e.empId)+'\')">Reset pw</button>'+
@@ -698,29 +692,29 @@
     }).join('');
   }
 
-  function scopeControl(role, current, empId){
-    var s=scopeOptionsFor(role,current);
-    if(s.fixed){ return '<input type="text" id="scope-'+cssId(empId)+'" value="Store-wide" disabled>'; }
-    var opts='<option value="">— scope —</option>'+(s.list||[]).map(function(v){ return '<option value="'+esc(v)+'"'+(current===v?' selected':'')+'>'+esc(v)+'</option>'; }).join('');
-    return '<select id="scope-'+cssId(empId)+'">'+opts+'</select>';
+  function scopeValueControl(type, current, empId){
+    if(type==='Store-wide' || !type){ return '<input type="text" id="sval-'+cssId(empId)+'" value="'+(type==='Store-wide'?'Store-wide':'')+'" placeholder="—" disabled>'; }
+    var list = (type==='Floor') ? ua.floors : ua.sections;
+    var opts='<option value="">— select '+type.toLowerCase()+' —</option>'+list.map(function(v){ return '<option value="'+esc(v)+'"'+(current===v?' selected':'')+'>'+esc(v)+'</option>'; }).join('');
+    return '<select id="sval-'+cssId(empId)+'">'+opts+'</select>';
   }
-  function onRoleChange(empId){
-    var role=document.getElementById('role-'+cssId(empId)).value;
-    document.getElementById('scopeWrap-'+cssId(empId)).innerHTML=scopeControl(role,'',empId);
+  function onScopeType(empId){
+    var t=document.getElementById('stype-'+cssId(empId)).value;
+    document.getElementById('svalWrap-'+cssId(empId)).innerHTML=scopeValueControl(t,'',empId);
   }
   function editUser(empId){ ua.editing=empId; renderEmps(); }
   function cancelEdit(){ ua.editing=null; renderEmps(); }
 
-  function saveUser(empId,name){
-    var role=document.getElementById('role-'+cssId(empId)).value;
-    if(!role){ showNote('usersMsg','err','Pick a role.'); return; }
-    var scopeEl=document.getElementById('scope-'+cssId(empId));
-    var scope=STORE_WIDE_ROLES.indexOf(role)>=0 ? 'Store-wide' : (scopeEl?scopeEl.value:'');
-    if(STORE_WIDE_ROLES.indexOf(role)<0 && !scope){ showNote('usersMsg','err','Pick a scope for '+role+'.'); return; }
-    callApi('saveAppUser', guarded({ loginId:empId, name:name, role:role, scope:scope })).then(function(res){
+  function saveUser(empId){
+    var stype=document.getElementById('stype-'+cssId(empId)).value;
+    if(!stype){ showNote('usersMsg','err','Pick a scope.'); return; }
+    var svalEl=document.getElementById('sval-'+cssId(empId));
+    var sval = stype==='Store-wide' ? '' : (svalEl?svalEl.value:'');
+    if(stype!=='Store-wide' && !sval){ showNote('usersMsg','err','Pick a '+stype+' value.'); return; }
+    callApi('saveAppUser', guarded({ loginId:empId, scopeType:stype, scopeValue:sval })).then(function(res){
       if(!res.ok){ showNote('usersMsg','err',res.error); return; }
       ua.editing=null;
-      var msg='Access saved for '+name+'.';
+      var msg='Access saved ('+res.data.role+').';
       if(res.data.defaultPassword) msg+=' Default password: '+res.data.defaultPassword;
       showNote('usersMsg','ok',msg);
       enterUsers();
