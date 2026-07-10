@@ -350,6 +350,26 @@
       <div id="usersMsg"></div>
     </div>
   </div>
+
+  <!-- SCORING SCREEN -->
+  <div id="scoring" class="hidden">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px">
+      <div><h1 id="scName">Employee</h1><p class="sub" id="scMeta"></p></div>
+      <div style="text-align:right"><span class="chip" id="scMonth"></span></div>
+    </div>
+    <div class="card">
+      <div id="scAspects"></div>
+      <div style="margin-top:14px; display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--line); padding-top:12px">
+        <span style="color:var(--muted); font-size:13px">Overall (weighted)</span>
+        <span id="scOverall" style="font-weight:bold; font-size:18px">0<span style="font-size:12px; color:var(--muted)">/10</span></span>
+      </div>
+      <div class="actions">
+        <button class="ghost" onclick="backToSection()">Back</button>
+        <button class="primary" id="btnSaveScores" onclick="saveScores()">Save scores</button>
+      </div>
+      <div id="scMsg"></div>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -401,7 +421,7 @@
   });
 
   function show(id){
-    ['login','wizard','home','kpi','hier','userlogin','pwchange','userhome','users'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
+    ['login','wizard','home','kpi','hier','userlogin','pwchange','userhome','users','scoring'].forEach(function(s){ document.getElementById(s).classList.add('hidden'); });
     document.getElementById(id).classList.remove('hidden');
   }
 
@@ -859,9 +879,85 @@
     document.getElementById('teamEmpsView').classList.add('hidden');
     document.getElementById('teamTilesView').classList.remove('hidden');
   }
+  // ================= SCORING SCREEN =================
+  var sc = { empId:'', month:'', locked:false, aspects:[] };
+
   function openScoring(empId){
-    alert('Scoring screen for '+empId+' is the next build step — aspect-wise points, group scoring, and override will open here.');
+    callApi('getEmployeeKpi', { loginId:session.loginId, empId:empId, month: team.month }).then(function(res){
+      if(!res.ok){ alert(res.error); return; }
+      sc = { empId:empId, month:res.data.month, locked:res.data.locked, aspects:res.data.aspects||[], emp:res.data.emp };
+      renderScoring();
+      show('scoring');
+    }).catch(function(e){ alert(String(e)); });
   }
+
+  function renderScoring(){
+    document.getElementById('scName').textContent=(sc.emp.name||'')+' · '+sc.empId;
+    document.getElementById('scMeta').textContent=sc.emp.designation+(sc.emp.section?(' · '+sc.emp.section):'')+(sc.emp.floor?(' · '+sc.emp.floor):'');
+    document.getElementById('scMonth').textContent=sc.month+(sc.locked?' · Locked':'');
+    var box=document.getElementById('scAspects');
+    if(!sc.aspects.length){
+      box.innerHTML='<div class="note warn">No KPI set is mapped for this designation. Ask admin to map one.</div>';
+      document.getElementById('btnSaveScores').disabled=true; return;
+    }
+    document.getElementById('btnSaveScores').disabled = sc.locked;
+    box.innerHTML=sc.aspects.map(function(a,i){
+      var badges='<span class="chip">'+(a.type==='Group'?'Group':'Individual')+'</span>'+(a.hrShared?' <span class="chip">HR-shared</span>':'');
+      var by = a.updatedBy ? '<div style="font-size:12px; color:var(--muted); margin-top:4px">Last updated by '+esc(a.updatedBy)+(a.remark?(' — '+esc(a.remark)):'')+'</div>' : '';
+      var val = (a.score!==''&&a.score!==null&&a.score!==undefined) ? a.score : 0;
+      var groupToggle = a.type==='Group'
+        ? '<label style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--text-accent); margin-top:8px"><input type="checkbox" id="grp-'+i+'" checked style="width:auto"> Apply to whole '+esc(sc.emp.section||'section')+' (uncheck to override just this person)</label>'
+        : '';
+      var dis = sc.locked ? ' disabled' : '';
+      return '<div style="border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px">'+
+        '<div style="display:flex; justify-content:space-between"><div style="font-weight:bold">'+esc(a.aspect)+'</div>'+
+        '<div style="color:var(--muted); font-size:12px">Weightage '+a.weightage+'%</div></div>'+
+        '<div style="color:var(--muted); font-size:12.5px; margin:2px 0 8px">'+esc(a.description||'')+'</div>'+
+        '<div>'+badges+'</div>'+
+        '<div style="display:flex; align-items:center; gap:10px; margin-top:8px">'+
+          '<input type="range" min="0" max="10" step="1" value="'+val+'" id="sc-'+i+'" oninput="onScoreInput('+i+')"'+dis+' style="flex:1">'+
+          '<span id="scv-'+i+'" style="font-weight:bold; min-width:20px; text-align:right">'+val+'</span>'+
+          '<span id="scw-'+i+'" style="color:var(--muted); font-size:12px; min-width:56px; text-align:right"></span>'+
+        '</div>'+ by +
+        '<input type="text" id="rem-'+i+'" placeholder="Remark (required to change an existing score)"'+dis+' style="margin-top:8px; font-size:13px">'+
+        groupToggle+
+      '</div>';
+    }).join('');
+    sc.aspects.forEach(function(a,i){ onScoreInput(i); });
+  }
+
+  function onScoreInput(i){
+    var v=Number(document.getElementById('sc-'+i).value);
+    document.getElementById('scv-'+i).textContent=v;
+    var wt=Number(sc.aspects[i].weightage)||0;
+    document.getElementById('scw-'+i).textContent='= '+(Math.round(v*wt)/100).toFixed(2);
+    updateOverall();
+  }
+  function updateOverall(){
+    var total=0;
+    sc.aspects.forEach(function(a,i){
+      var el=document.getElementById('sc-'+i); if(!el) return;
+      total += Number(el.value)*(Number(a.weightage)||0)/100;
+    });
+    document.getElementById('scOverall').innerHTML=total.toFixed(1)+'<span style="font-size:12px; color:var(--muted)">/10</span>';
+  }
+
+  function saveScores(){
+    var items=sc.aspects.map(function(a,i){
+      var it={ aspect:a.aspect, score:Number(document.getElementById('sc-'+i).value), remark:(document.getElementById('rem-'+i).value||'').trim() };
+      if(a.type==='Group'){ var g=document.getElementById('grp-'+i); it.applyToGroup = g? g.checked : true; }
+      return it;
+    });
+    var b=document.getElementById('btnSaveScores'); stash(b); busy(b,true,'Saving…');
+    callApi('saveEmployeeScores', { loginId:session.loginId, empId:sc.empId, month:sc.month, items:items }).then(function(res){
+      busy(b,false);
+      if(!res.ok){ showNote('scMsg','err',res.error); return; }
+      showNote('scMsg','ok','Scores saved. Overall: '+res.data.overall+'/10');
+      setTimeout(function(){ enterUserHome(); }, 900);
+    }).catch(function(e){ busy(b,false); showNote('scMsg','err',String(e)); });
+  }
+
+  function backToSection(){ enterUserHome(); }
 
   function userLogout(){
     session={ loginId:'', name:'', role:'', scope:'' };
