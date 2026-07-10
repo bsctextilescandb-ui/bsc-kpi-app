@@ -931,6 +931,19 @@
     document.getElementById('scv-'+i).textContent=v;
     var wt=Number(sc.aspects[i].weightage)||0;
     document.getElementById('scw-'+i).textContent='= '+(Math.round(v*wt)/100).toFixed(2);
+    // if this changes an existing saved score, flag the remark field as required
+    var a=sc.aspects[i];
+    var had=(a.score!==''&&a.score!==null&&a.score!==undefined);
+    var rem=document.getElementById('rem-'+i);
+    if(rem){
+      if(had && String(a.score)!==String(v)){
+        rem.style.borderColor='var(--err)';
+        rem.placeholder='Remark required — you are changing an existing score';
+      } else {
+        rem.style.borderColor='';
+        rem.placeholder='Remark (required to change an existing score)';
+      }
+    }
     updateOverall();
   }
   function updateOverall(){
@@ -943,11 +956,18 @@
   }
 
   function saveScores(){
+    var missing=[];
     var items=sc.aspects.map(function(a,i){
-      var it={ aspect:a.aspect, score:Number(document.getElementById('sc-'+i).value), remark:(document.getElementById('rem-'+i).value||'').trim() };
+      var cur=Number(document.getElementById('sc-'+i).value);
+      var remark=(document.getElementById('rem-'+i).value||'').trim();
+      var had=(a.score!==''&&a.score!==null&&a.score!==undefined);
+      var changed=had && String(a.score)!==String(cur);
+      if(changed && !remark) missing.push(a.aspect);
+      var it={ aspect:a.aspect, score:cur, remark:remark };
       if(a.type==='Group'){ var g=document.getElementById('grp-'+i); it.applyToGroup = g? g.checked : true; }
       return it;
     });
+    if(missing.length){ showNote('scMsg','err','A remark is required to change: '+missing.join(', ')+'.'); return; }
     var b=document.getElementById('btnSaveScores'); stash(b); busy(b,true,'Saving…');
     callApi('saveEmployeeScores', { loginId:session.loginId, empId:sc.empId, month:sc.month, items:items }).then(function(res){
       busy(b,false);
